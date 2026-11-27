@@ -35,7 +35,54 @@ DOC_SYSTEM = ("You are AssistU, helping a student create study material and pres
 
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
-st.set_page_config(page_title="AssistU", page_icon="🎓")
+ICON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "icon-512.png")
+st.set_page_config(page_title="AssistU",
+                   page_icon=ICON_PATH if os.path.exists(ICON_PATH) else "🎓")
+
+# ---------------------------------------------------------------- branding
+# Streamlit's own page says "Streamlit" with its red logo when a phone installs it.
+# This script runs in the browser and swaps in AssistU's name, logo and manifest
+# (files live in the static/ folder, served because of .streamlit/config.toml).
+BRANDING_JS = """
+<script>
+(function () {
+  var NAME = "AssistU";
+  function brand(win) {
+    try {
+      var doc = win.document;
+      var base = new URL("app/static/", win.location.href).href;
+      function setLink(rel, href, extra) {
+        var sel = 'link[rel="' + rel + '"]';
+        doc.querySelectorAll(sel).forEach(function (n) { n.remove(); });
+        var l = doc.createElement("link");
+        l.rel = rel; l.href = href;
+        if (extra) { for (var k in extra) { l.setAttribute(k, extra[k]); } }
+        doc.head.appendChild(l);
+      }
+      function setMeta(name, content) {
+        var m = doc.querySelector('meta[name="' + name + '"]');
+        if (!m) { m = doc.createElement("meta"); m.name = name; doc.head.appendChild(m); }
+        m.content = content;
+      }
+      doc.title = NAME;
+      setLink("manifest", base + "manifest.json");
+      setLink("icon", base + "icon-192.png", {type: "image/png"});
+      setLink("shortcut icon", base + "icon-192.png", {type: "image/png"});
+      setLink("apple-touch-icon", base + "apple-touch-icon.png");
+      setMeta("application-name", NAME);
+      setMeta("apple-mobile-web-app-title", NAME);
+      setMeta("apple-mobile-web-app-capable", "yes");
+      setMeta("mobile-web-app-capable", "yes");
+      setMeta("theme-color", "#4f46e5");
+    } catch (e) { /* this window is not reachable, skip it */ }
+  }
+  brand(window.parent);
+  try { if (window.top !== window.parent) { brand(window.top); } } catch (e) {}
+})();
+</script>
+"""
+st.components.v1.html(BRANDING_JS, height=0)
+
 st.title("AssistU")
 st.caption("Your AI study assistant")
 
