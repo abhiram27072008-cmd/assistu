@@ -47,13 +47,16 @@ BRANDING_JS = """
 <script>
 (function () {
   var NAME = "AssistU";
+  // The files are served relative to the app's own frame, so work out the
+  // address once from there and use it for every window.
+  var base;
+  try { base = new URL("app/static/", window.parent.location.href).href; } catch (e) { return; }
+
   function brand(win) {
     try {
       var doc = win.document;
-      var base = new URL("app/static/", win.location.href).href;
       function setLink(rel, href, extra) {
-        var sel = 'link[rel="' + rel + '"]';
-        doc.querySelectorAll(sel).forEach(function (n) { n.remove(); });
+        doc.querySelectorAll('link[rel="' + rel + '"]').forEach(function (n) { n.remove(); });
         var l = doc.createElement("link");
         l.rel = rel; l.href = href;
         if (extra) { for (var k in extra) { l.setAttribute(k, extra[k]); } }
@@ -76,8 +79,15 @@ BRANDING_JS = """
       setMeta("theme-color", "#4f46e5");
     } catch (e) { /* this window is not reachable, skip it */ }
   }
-  brand(window.parent);
-  try { if (window.top !== window.parent) { brand(window.top); } } catch (e) {}
+
+  // Only change anything if the logo file really loads, so a wrong address
+  // can never break the icon.
+  var probe = new Image();
+  probe.onload = function () {
+    brand(window.parent);
+    try { if (window.top !== window.parent) { brand(window.top); } } catch (e) {}
+  };
+  probe.src = base + "icon-192.png";
 })();
 </script>
 """
