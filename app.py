@@ -39,18 +39,19 @@ STUDY_PROMPTS = {
         "Write a clear study summary of the material. Start with a 2 or 3 sentence overview, "
         "then list the key points as short bullet lines starting with '- ', then finish with "
         "'Important terms' (term: simple meaning) and 3 likely exam questions. "
-        "Use **bold** for labels, no # headings, and simple English letters and punctuation."),
+        "Leave a blank line between sections. Use **bold** for labels, no # headings, and "
+        "simple English letters and punctuation."),
     "Quiz (MCQ)": (
         "Create exactly {n} multiple-choice questions from the material, from easy to hard. "
-        "Format each as: 'Q1. question' then four lines 'A) ...' 'B) ...' 'C) ...' 'D) ...'. "
-        "Leave a blank line between questions. After all questions write 'Answer key' and give "
-        "each answer as 'Q1: B - one-line reason'. Use no # headings and simple English "
-        "letters and punctuation."),
+        "Each has exactly 4 options and one correct answer. Return ONLY a JSON list like "
+        '[{"q": "question text", "options": ["first", "second", "third", "fourth"], '
+        '"answer": "B", "why": "one short sentence explaining the answer"}] '
+        "where answer is the letter A, B, C or D of the correct option. Do not put letters "
+        "like A) inside the options. Spread the correct answers across A, B, C and D."),
     "Flashcards": (
-        "Create exactly {n} flashcards from the material. Format each as: "
-        "'Card 1' then a line 'Q: ...' then a line 'A: ...' (answers short, at most 2 sentences). "
-        "Leave a blank line between cards. Use no # headings and simple English letters "
-        "and punctuation."),
+        "Create exactly {n} flashcards from the material. Return ONLY a JSON list like "
+        '[{"front": "question or term", "back": "short answer, at most 2 sentences"}]. '
+        "Cover the most important ideas."),
 }
 
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -519,12 +520,141 @@ def create_pdf_doc(topic, n, src_parts, report):
             "count": pages, "total": n, "outline": [h for h, _ in done]}
 
 
+# ---------------------------------------------------------------- study tools (quiz / flashcards)
+def normalize_quiz(raw):
+    if isinstance(raw, dict):
+        raw = next((v for v in raw.values() if isinstance(v, list)), [])
+    items = []
+    for it in raw if isinstance(raw, list) else []:
+        if not isinstance(it, dict):
+            continue
+        q = str(it.get("q") or it.get("question") or "").strip()
+        opts = [re.sub(r"^\s*[A-Da-d][\)\.:]\s*", "", str(o)).strip()
+                for o in it.get("options", [])][:4]
+        ans = str(it.get("answer", "")).strip().upper()[:1]
+        if q and len(opts) == 4 and ans and ans in "ABCD":
+            items.append({"q": q, "options": opts, "answer": ans,
+                          "why": str(it.get("why", "")).strip()})
+    return items
+
+
+def normalize_cards(raw):
+    if isinstance(raw, dict):
+        raw = next((v for v in raw.values() if isinstance(v, list)), [])
+    items = []
+    for it in raw if isinstance(raw, list) else []:
+        if not isinstance(it, dict):
+            continue
+        front = str(it.get("front") or it.get("q") or it.get("question") or "").strip()
+        back = str(it.get("back") or it.get("a") or it.get("answer") or "").strip()
+        if front and back:
+            items.append({"front": front, "back": back})
+    return items
+
+
+def study_to_text(study) -> str:
+    """Plain-text version of a quiz or flashcards (used for the PDF and for the AI's memory)."""
+    out = []
+    if study["type"] == "quiz":
+        for n, it in enumerate(study["items"], 1):
+            out.append(f"Q{n}. {it['q']}")
+            out += [f"{'ABCD'[j]}) {o}" for j, o in enumerate(it["options"])]
+            out.append("")
+        out.append("Answer key")
+        for n, it in enumerate(study["items"], 1):
+            out.append(f"Q{n}: {it['answer']}" + (f" - {it['why']}" if it.get("why") else ""))
+    else:
+        for n, it in enumerate(study["items"], 1):
+            out += [f"Card {n}", f"Q: {it['front']}", f"A: {it['back']}", ""]
+    return "\n".join(out)
+
+
+def _quiz_check(key):
+    st.session_state[f"{key}_done"] = True
+
+
+def _quiz_retry(key, total):
+    st.session_state[f"{key}_done"] = False
+    for k in range(total):
+        st.session_state.pop(f"{key}_q{k}", None)
+
+
+def render_quiz(study):
+    key = f"quiz_{study['id']}"
+    items = study["items"]
+    done = st.session_state.get(f"{key}_done", False)
+    score = 0
+    for n, it in enumerate(items):
+        with st.container(border=True):
+            st.markdown(f"**Q{n + 1}. {it['q']}**")
+            labels = [f"{'ABCD'[j]})  {o}" for j, o in enumerate(it["options"])]
+            choice = st.radio("Choose an answer", labels, index=None, key=f"{key}_q{n}",
+                              disabled=done, label_visibility="collapsed")
+            if done:
+                right = labels["ABCD".index(it["answer"])]
+                if choice == right:
+                    score += 1
+                    st.success("✅ Correct!")
+                else:
+                    st.error(f"❌ Correct answer: {right}")
+                if it.get("why"):
+                    st.caption("💡 " + it["why"])
+    if done:
+        st.markdown(f"### 🏆 Your score: {score} / {len(items)}")
+        st.button("🔄 Try again", key=f"{key}_retry", on_click=_quiz_retry,
+                  args=(key, len(items)))
+    else:
+        st.button("✅ Check answers", key=f"{key}_check", type="primary",
+                  on_click=_quiz_check, args=(key,))
+
+
+def _card_move(key, step, total):
+    st.session_state[f"{key}_pos"] = (st.session_state.get(f"{key}_pos", 0) + step) % total
+    st.session_state[f"{key}_flip"] = False
+
+
+def _card_flip(key):
+    st.session_state[f"{key}_flip"] = not st.session_state.get(f"{key}_flip", False)
+
+
+def render_cards(study):
+    key = f"cards_{study['id']}"
+    items = study["items"]
+    pos = st.session_state.get(f"{key}_pos", 0) % len(items)
+    flipped = st.session_state.get(f"{key}_flip", False)
+    card = items[pos]
+    st.caption(f"Card {pos + 1} of {len(items)}")
+    st.progress((pos + 1) / len(items))
+    with st.container(border=True):
+        if flipped:
+            st.markdown("🟢 **ANSWER**")
+            st.markdown(f"#### {card['back']}")
+        else:
+            st.markdown("🔵 **QUESTION**")
+            st.markdown(f"#### {card['front']}")
+    st.button("🔄 Show question" if flipped else "👀 Show answer", key=f"{key}_flip_btn",
+              on_click=_card_flip, args=(key,), type="primary", use_container_width=True)
+    c1, c2 = st.columns(2)
+    c1.button("⬅️ Back", key=f"{key}_prev", on_click=_card_move,
+              args=(key, -1, len(items)), use_container_width=True)
+    c2.button("Next ➡️", key=f"{key}_next", on_click=_card_move,
+              args=(key, 1, len(items)), use_container_width=True)
+
+
+def render_study(study):
+    if study["type"] == "quiz":
+        render_quiz(study)
+    else:
+        render_cards(study)
+
+
 # ---------------------------------------------------------------- saving chats in the browser
 def build_payload() -> str:
     """Text of all non-empty chats (photos/files are not saved) as JSON."""
     chats = {
         cid: {"title": c["title"],
-              "history": [{"role": m["role"], "text": m["text"], "files": m["files"]}
+              "history": [dict({"role": m["role"], "text": m["text"], "files": m["files"]},
+                               **({"study": m["study"]} if m.get("study") else {}))
                           for m in c["history"]]}
         for cid, c in st.session_state.chats.items() if c["history"]
     }
@@ -553,8 +683,17 @@ def restore_chats(raw) -> dict:
             if m.get("role") == "user" and files:
                 model_text += (f"\n(Files attached earlier: {', '.join(files)}. "
                                "Their contents are no longer available.)")
-            history.append({"role": m["role"], "text": text, "files": files,
-                            "images": [], "parts": [types.Part.from_text(text=model_text)]})
+            study = m.get("study")
+            if not (isinstance(study, dict) and study.get("type") in ("quiz", "cards")
+                    and study.get("items") and study.get("id")):
+                study = None
+            if study:
+                model_text = study_to_text(study)
+            entry = {"role": m["role"], "text": text, "files": files,
+                     "images": [], "parts": [types.Part.from_text(text=model_text)]}
+            if study:
+                entry["study"] = study
+            history.append(entry)
         if history:
             chats[cid] = {"title": c.get("title", "Chat"), "history": history}
     return chats
@@ -731,22 +870,42 @@ if study_go:
     if not notes and not src_parts:
         st.warning("✏️ Please type a topic or notes first, or attach files to study from.")
     else:
-        instruction = STUDY_PROMPTS[study_kind].format(n=study_n)
+        instruction = STUDY_PROMPTS[study_kind].replace("{n}", str(study_n))
         if notes:
             instruction += "\n\nTopic or notes:\n" + notes
+        contents = src_parts + [types.Part.from_text(text=instruction)]
+        study = None
         try:
             with st.spinner("Preparing your study material..."):
-                result = gen(src_parts + [types.Part.from_text(text=instruction)])
+                if study_kind == "Summary":
+                    result = gen(contents) or "(no response)"
+                else:
+                    if study_kind == "Quiz (MCQ)":
+                        items, kind_id = normalize_quiz(gen_json(contents)), "quiz"
+                    else:
+                        items, kind_id = normalize_cards(gen_json(contents)), "cards"
+                    if not items:
+                        raise ValueError("The AI did not return usable questions. Please try again.")
+                    study = {"id": uuid.uuid4().hex[:8], "type": kind_id, "items": items}
+                    if kind_id == "quiz":
+                        result = (f"🧠 **{len(items)}-question quiz** is ready. Choose your "
+                                  "answers, then tap **Check answers**.")
+                    else:
+                        result = (f"🃏 **{len(items)} flashcards** are ready. Tap **Show answer** "
+                                  "to flip each card.")
         except Exception as e:
             show_error(e)
             st.stop()
-        result = result or "(no response)"
         label = notes[:40] if notes else "the attached files"
         user_text = f"{study_kind}: {label}"
+        model_msg = {"role": "model", "text": result, "files": [], "images": [],
+                     "parts": [types.Part.from_text(
+                         text=study_to_text(study) if study else result)]}
+        if study:
+            model_msg["study"] = study
         history.append({"role": "user", "text": user_text, "files": src_names, "images": [],
                         "parts": [types.Part.from_text(text=user_text)]})
-        history.append({"role": "model", "text": result, "files": [], "images": [],
-                        "parts": [types.Part.from_text(text=result)]})
+        history.append(model_msg)
         if len(history) == 2:
             chat["title"] = user_text[:28] + ("…" if len(user_text) > 28 else "")
         st.session_state.uploader_key += 1
@@ -761,12 +920,16 @@ for i, m in enumerate(history):
             st.caption("📎 " + ", ".join(m["files"]))
         if m["text"]:
             st.markdown(m["text"])
+        if m.get("study"):
+            render_study(m["study"])
         if m.get("file"):
             f = m["file"]
             st.download_button(f"⬇️ Download {f['name']}", f["bytes"], file_name=f["name"],
                                mime=f["mime"], key=f"file_{st.session_state.current}_{i}")
         elif m["role"] == "model" and m["text"]:
-            st.download_button("⬇️ PDF", text_to_pdf(m["text"]),
+            st.download_button("⬇️ PDF",
+                               text_to_pdf(study_to_text(m["study"]) if m.get("study")
+                                           else m["text"]),
                                file_name=f"assistu_reply_{i}.pdf",
                                mime="application/pdf",
                                key=f"pdf_{st.session_state.current}_{i}")
