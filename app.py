@@ -107,20 +107,26 @@ st.components.v1.html(BRANDING_JS, height=0)
 
 CHAT_CSS = """
 <style>
-/* your messages: on the right, in a bubble, no avatar */
+/* your messages: pushed to the far right, in a bubble that fits the text, no avatar */
 [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
-    flex-direction: row-reverse;
-    background: transparent;
+    display: flex !important;
+    flex-direction: row !important;
+    justify-content: flex-end !important;
+    width: 100% !important;
+    background: transparent !important;
 }
 [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])
     [data-testid="stChatMessageAvatarUser"] {
-    display: none;
+    display: none !important;
 }
 [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])
     [data-testid="stChatMessageContent"] {
-    flex: 0 1 auto;
-    max-width: 85%;
-    margin-left: auto;
+    flex: 0 1 auto !important;
+    width: fit-content !important;
+    max-width: 85% !important;
+    margin-left: auto !important;
+    margin-right: 0 !important;
+    align-self: flex-end;
     background: rgba(79, 70, 229, 0.12);
     border-radius: 18px;
     padding: 0.6rem 1rem;
