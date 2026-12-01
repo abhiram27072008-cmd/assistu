@@ -37,8 +37,9 @@ STUDY_KINDS = ["Summary", "Quiz (MCQ)", "Flashcards"]
 STUDY_PROMPTS = {
     "Summary": (
         "Write a clear study summary of the material. Start with a 2 or 3 sentence overview, "
-        "then list the key points as short bullet lines starting with '- ', then finish with "
-        "'Important terms' (term: simple meaning) and 3 likely exam questions. "
+        "then list the key points as short bullet lines starting with '- ', then 'Important terms' "
+        "with each term on its own bullet line starting with '- ' (term: simple meaning), then "
+        "'Exam questions' as 3 numbered lines (1. 2. 3.). "
         "Leave a blank line between sections. Use **bold** for labels, no # headings, and "
         "simple English letters and punctuation."),
     "Quiz (MCQ)": (
@@ -103,6 +104,31 @@ BRANDING_JS = """
 </script>
 """
 st.components.v1.html(BRANDING_JS, height=0)
+
+CHAT_CSS = """
+<style>
+/* your messages: on the right, in a bubble, no avatar */
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+    flex-direction: row-reverse;
+    background: transparent;
+}
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])
+    [data-testid="stChatMessageAvatarUser"] {
+    display: none;
+}
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])
+    [data-testid="stChatMessageContent"] {
+    flex: 0 1 auto;
+    max-width: 85%;
+    margin-left: auto;
+    background: rgba(79, 70, 229, 0.12);
+    border-radius: 18px;
+    padding: 0.6rem 1rem;
+    text-align: left;
+}
+</style>
+"""
+st.markdown(CHAT_CSS, unsafe_allow_html=True)
 
 st.title("AssistU")
 st.caption("Your AI study assistant")
