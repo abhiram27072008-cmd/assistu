@@ -69,13 +69,20 @@ BRANDING_JS = """
 <script>
 (function () {
   var NAME = "AssistU";
+  var appWin = window.parent;  // the Streamlit app page
+  var base;
+  try { base = new URL("app/static/", appWin.location.href).href; } catch (e) { return; }
+  // Both the app page and the outer page (what Chrome checks for installing) use the SAME
+  // address for the files, taken from the app page. Building it from the outer page was
+  // pointing the manifest and icons at the wrong place.
   function brand(win) {
     try {
       var doc = win.document;
-      var base = new URL("app/static/", win.location.href).href;
       function setLink(rel, href, extra) {
         var sel = 'link[rel="' + rel + '"]';
-        doc.querySelectorAll(sel).forEach(function (n) { n.remove(); });
+        var cur = doc.querySelectorAll(sel);
+        if (cur.length === 1 && cur[0].href === href) { return; }  // already correct
+        cur.forEach(function (n) { n.remove(); });
         var l = doc.createElement("link");
         l.rel = rel; l.href = href;
         if (extra) { for (var k in extra) { l.setAttribute(k, extra[k]); } }
@@ -84,9 +91,9 @@ BRANDING_JS = """
       function setMeta(name, content) {
         var m = doc.querySelector('meta[name="' + name + '"]');
         if (!m) { m = doc.createElement("meta"); m.name = name; doc.head.appendChild(m); }
-        m.content = content;
+        if (m.content !== content) { m.content = content; }
       }
-      doc.title = NAME;
+      if (doc.title !== NAME) { doc.title = NAME; }
       setLink("manifest", base + "manifest.json");
       setLink("icon", base + "icon-192.png", {type: "image/png"});
       setLink("shortcut icon", base + "icon-192.png", {type: "image/png"});
@@ -98,8 +105,14 @@ BRANDING_JS = """
       setMeta("theme-color", "#4f46e5");
     } catch (e) { /* this window is not reachable, skip it */ }
   }
-  brand(window.parent);
-  try { if (window.top !== window.parent) { brand(window.top); } } catch (e) {}
+  function apply() {
+    brand(appWin);
+    try { if (window.top !== appWin) { brand(window.top); } } catch (e) {}
+  }
+  apply();
+  // Streamlit can put its own name back while the page loads, so check again for a while.
+  var runs = 0;
+  var timer = setInterval(function () { apply(); runs += 1; if (runs > 30) { clearInterval(timer); } }, 1000);
 })();
 </script>
 """
